@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import pytest
 from trash_tracking_core.core.eta import ArrivalEstimator

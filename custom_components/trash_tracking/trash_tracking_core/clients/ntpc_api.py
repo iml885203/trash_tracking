@@ -20,6 +20,14 @@ class NTPCApiError(Exception):
     """New Taipei City API Error"""
 
 
+class NTPCPayloadError(NTPCApiError):
+    """An HTTP response that failed legacy decoding or envelope parsing."""
+
+    def __init__(self, message: str, snapshot: RawSnapshot):
+        super().__init__(message)
+        self.snapshot = snapshot
+
+
 class NTPCApiClient:
     """New Taipei City Garbage Truck API Client"""
 
@@ -178,7 +186,9 @@ class NTPCApiClient:
 
         last_error = None
 
+        invalid_snapshot = None
         for attempt in range(self.retry_count):
+            invalid_snapshot = None
             try:
                 logger.debug(
                     "Calling NTPC API (attempt %d/%d): lat=%s, lng=%s, time=%s",
@@ -200,18 +210,29 @@ class NTPCApiClient:
                 response.raise_for_status()
 
                 received = datetime.now(timezone.utc)
-                data = response.json()
+                try:
+                    data = response.json()
+                except ValueError:
+                    invalid_snapshot = RawSnapshot(None, received)
+                    raise
                 snapshot = RawSnapshot(data, received)
 
                 if not isinstance(data, dict):
+                    invalid_snapshot = snapshot
                     raise NTPCApiError("API response format error: not a dictionary")
 
                 if "Line" not in data:
                     logger.warning("No 'Line' field in API response, possibly no trucks nearby")
                     return [], snapshot
 
+                try:
+                    rows = iter(data["Line"])
+                except TypeError:
+                    invalid_snapshot = snapshot
+                    raise
+
                 lines = []
-                for line_data in data.get("Line", []):
+                for line_data in rows:
                     try:
                         truck_line = TruckLine.from_dict(line_data)
                         lines.append(truck_line)
@@ -270,6 +291,8 @@ class NTPCApiClient:
 
         error_msg = f"NTPC API request failed after {self.retry_count} retries: {last_error}"
         logger.error(error_msg)
+        if invalid_snapshot is not None:
+            raise NTPCPayloadError(error_msg, invalid_snapshot)
         raise NTPCApiError(error_msg)
 
     def __del__(self):

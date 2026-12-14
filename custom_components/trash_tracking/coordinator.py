@@ -27,7 +27,7 @@ from .const import (
     DOMAIN,
     SCHEDULE_BUFFER_MINUTES,
 )
-from .trash_tracking_core.clients.ntpc_api import NTPCApiClient, NTPCApiError
+from .trash_tracking_core.clients.ntpc_api import NTPCApiClient, NTPCApiError, NTPCPayloadError
 from .trash_tracking_core.core.point_matcher import PointMatcher
 from .trash_tracking_core.core.state_manager import StateManager
 from .trash_tracking_core.models.eta_feed import Schedule
@@ -227,7 +227,10 @@ class TrashTrackingCoordinator(DataUpdateCoordinator):
             return self._state_manager.get_status_response()
 
         except NTPCApiError as err:
-            self.arrival.reduce(self.arrival.estimator.failure)
+            if isinstance(err, NTPCPayloadError):
+                self.arrival.reduce(self.arrival.estimator.update, err.snapshot)
+            else:
+                self.arrival.reduce(self.arrival.estimator.failure)
             _LOGGER.error("Error communicating with API: %s", err)
             raise UpdateFailed(f"Error communicating with API: {err}") from err
 
