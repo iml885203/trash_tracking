@@ -1,11 +1,13 @@
 """New Taipei City Garbage Truck API Client"""
 
 import time
-from datetime import datetime
+from datetime import datetime, timezone
+from threading import Lock
 from typing import Dict, List, Optional, Tuple
 
 import requests
 import urllib3
+from trash_tracking_core.models.eta_feed import RawSnapshot
 from trash_tracking_core.models.truck import TruckLine
 from trash_tracking_core.utils.logger import logger
 
@@ -23,7 +25,8 @@ class NTPCApiClient:
     # Class-level cache shared across all instances
     # TTL is short (5s) to prevent duplicate API calls from multiple sensors
     # while ensuring fresh data on each scan interval (30s)
-    _cache: Dict[str, Tuple[List[TruckLine], datetime]] = {}
+    _cache: Dict[str, Tuple[List[TruckLine], datetime, Optional[RawSnapshot]]] = {}
+    _cache_lock = Lock()
     _cache_ttl: int = 5  # seconds
 
     def __init__(
@@ -81,23 +84,33 @@ class NTPCApiClient:
         Returns:
             Optional[List[TruckLine]]: Cached data if valid, None if expired or not found
         """
-        if cache_key not in cls._cache:
-            return None
-
-        data, cached_at = cls._cache[cache_key]
-        age = (datetime.now() - cached_at).total_seconds()
-
-        if age > cls._cache_ttl:
-            # Cache expired, remove it
-            logger.debug("Cache expired for key %s (age: %.1fs)", cache_key, age)
-            del cls._cache[cache_key]
-            return None
-
-        logger.debug("Cache hit for key %s (age: %.1fs)", cache_key, age)
-        return data
+        cached = cls._get_cached_response(cache_key)
+        return cached[0] if cached is not None else None
 
     @classmethod
-    def _put_in_cache(cls, cache_key: str, data: List[TruckLine]) -> None:
+    def _get_cached_response(cls, cache_key):
+        with cls._cache_lock:
+            cached = cls._cache.get(cache_key)
+            if cached is None:
+                return None
+            data, cached_at, snapshot = cached
+            age = (datetime.now() - cached_at).total_seconds()
+
+            if age > cls._cache_ttl:
+                del cls._cache[cache_key]
+                logger.debug("Cache expired for key %s (age: %.1fs)", cache_key, age)
+                return None
+
+        logger.debug("Cache hit for key %s (age: %.1fs)", cache_key, age)
+        return data, snapshot
+
+    @classmethod
+    def _put_in_cache(
+        cls,
+        cache_key: str,
+        data: List[TruckLine],
+        snapshot: Optional[RawSnapshot] = None,
+    ) -> None:
         """
         Store data in cache
 
@@ -105,16 +118,18 @@ class NTPCApiClient:
             cache_key: Cache key
             data: Data to cache
         """
-        cls._cache[cache_key] = (data, datetime.now())
+        with cls._cache_lock:
+            cls._cache[cache_key] = (data, datetime.now(), snapshot)
         logger.debug("Cached data for key %s", cache_key)
 
     @classmethod
     def clear_cache(cls) -> None:
         """Clear all cached data"""
-        cls._cache.clear()
+        with cls._cache_lock:
+            cls._cache.clear()
         logger.info("API cache cleared")
 
-    def get_around_points(  # noqa: C901
+    def get_around_points(
         self, lat: float, lng: float, time_filter: int = 0, week: Optional[int] = None
     ) -> Optional[List[TruckLine]]:
         """
@@ -138,10 +153,16 @@ class NTPCApiClient:
         Raises:
             NTPCApiError: When all retries fail
         """
+        return self.get_around_points_with_snapshot(lat, lng, time_filter, week)[0]
+
+    def get_around_points_with_snapshot(  # noqa: C901
+        self, lat: float, lng: float, time_filter: int = 0, week: Optional[int] = None
+    ) -> Tuple[Optional[List[TruckLine]], Optional[RawSnapshot]]:
+        """Return legacy data alongside the original observation and receipt time."""
         # Check cache first if enabled
         if self.cache_enabled:
             cache_key = self._get_cache_key(lat, lng, time_filter, week)
-            cached_data = self._get_from_cache(cache_key)
+            cached_data = self._get_cached_response(cache_key)
             if cached_data is not None:
                 return cached_data
 
@@ -167,18 +188,26 @@ class NTPCApiClient:
                     time_filter,
                 )
 
-                response = self.session.post(url, data=payload, headers=headers, timeout=self.timeout, verify=False)
+                response = self.session.post(
+                    url,
+                    data=payload,
+                    headers=headers,
+                    timeout=self.timeout,
+                    verify=False,
+                )
 
                 response.raise_for_status()
 
+                received = datetime.now(timezone.utc)
                 data = response.json()
+                snapshot = RawSnapshot(data, received)
 
                 if not isinstance(data, dict):
                     raise NTPCApiError("API response format error: not a dictionary")
 
                 if "Line" not in data:
                     logger.warning("No 'Line' field in API response, possibly no trucks nearby")
-                    return []
+                    return [], snapshot
 
                 lines = []
                 for line_data in data.get("Line", []):
@@ -198,9 +227,9 @@ class NTPCApiClient:
                 # Cache the result if cache is enabled
                 if self.cache_enabled:
                     cache_key = self._get_cache_key(lat, lng, time_filter, week)
-                    self._put_in_cache(cache_key, lines)
+                    self._put_in_cache(cache_key, lines, snapshot)
 
-                return lines
+                return lines, snapshot
 
             except requests.exceptions.Timeout:
                 last_error = "Request timeout"
@@ -217,7 +246,12 @@ class NTPCApiClient:
 
             except requests.exceptions.RequestException as e:
                 last_error = f"Network error: {str(e)}"
-                logger.warning("API request failed: %s (attempt %d/%d)", e, attempt + 1, self.retry_count)
+                logger.warning(
+                    "API request failed: %s (attempt %d/%d)",
+                    e,
+                    attempt + 1,
+                    self.retry_count,
+                )
 
             except ValueError as e:
                 last_error = f"JSON parse error: {str(e)}"

@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
+from .const import DOMAIN, ETA_TARGET
 from .coordinator import TrashTrackingCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,6 +31,18 @@ async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) ->
     return True
 
 
+async def _reload_eta_target(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reload only when the ETA target changes."""
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    if coordinator is None:
+        return
+    runtime = coordinator.arrival
+    if runtime.configured_target != entry.options.get(ETA_TARGET) or (
+        runtime.estimator.configured != (ETA_TARGET in entry.options)
+    ):
+        await hass.config_entries.async_reload(entry.entry_id)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Trash Tracking from a config entry."""
     _LOGGER.debug("Setting up Trash Tracking integration")
@@ -40,7 +51,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = TrashTrackingCoordinator(hass, entry)
 
     # Fetch initial data
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except BaseException:
+        coordinator.arrival.stop()
+        raise
 
     # Store coordinator
     hass.data.setdefault(DOMAIN, {})
@@ -48,6 +63,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Forward setup to platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_reload_eta_target))
 
     return True
 
@@ -56,11 +72,18 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     _LOGGER.debug("Unloading Trash Tracking integration")
 
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator.arrival.stop()
+
     # Unload platforms
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
     # Remove coordinator
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id)
+
+    else:
+        coordinator.arrival.active = True
+        coordinator.arrival.reduce(coordinator.arrival.estimator.tick)
 
     return unload_ok

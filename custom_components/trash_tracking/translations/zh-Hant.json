@@ -37,9 +37,16 @@
   "options": {
     "step": {
       "init": {
-        "title": "設定垃圾車追蹤",
-        "data": {}
+        "title": "到站預估目標",
+        "description": "請確認站名、站序及識別碼。目前狀態代碼：`{reason}`。可用站點會在正常刷新後列出。",
+        "data": {
+          "stop": "清運站"
+        }
       }
+    },
+    "abort": {
+      "cancelled": "已取消。",
+      "snapshot_changed": "可用站表已更新或過期。請重新開啟選項確認。"
     }
   },
   "entity": {
@@ -53,6 +60,21 @@
       },
       "truck_info": {
         "name": "垃圾車資訊"
+      },
+      "arrival_eta": {
+        "name": "到站預估",
+        "state": {
+          "approaching": "接近中",
+          "imminent": "即將抵達",
+          "arrived": "剛到站",
+          "passed": "已過站",
+          "target_unset": "未設定目標",
+          "target_changed": "請重新選站",
+          "no_service": "不在表定收運時段",
+          "no_data": "暫無可用資料",
+          "stale": "資料過期",
+          "expired": "預估時間已過"
+        }
       }
     },
     "binary_sensor": {
@@ -63,6 +85,14 @@
     "device_tracker": {
       "location": {
         "name": "位置"
+      }
+    }
+  },
+  "selector": {
+    "arrival_target": {
+      "options": {
+        "cancel": "取消",
+        "clear": "清除目標"
       }
     }
   }

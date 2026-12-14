@@ -45,7 +45,8 @@ def convert_imports(content: str) -> str:
         content
     )
 
-    return content
+    # Relative imports are a separate group from preceding dependencies.
+    return re.sub(r"^(import [^\n]+)\n(from \.+)", r"\1\n\n\2", content, flags=re.MULTILINE)
 
 
 def sync_directory(src_dir: Path, dst_dir: Path):

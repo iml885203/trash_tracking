@@ -1,0 +1,49 @@
+type: markdown
+title: 垃圾車到站預估
+content: >-
+  {% set entity = 'sensor.trash_tracking_arrival_estimate' %}
+  {% set state = states(entity) %}
+  {% set valid = ['approaching', 'imminent', 'arrived', 'passed'] %}
+  {% set ends = {'no_service': ['outside_schedule'],
+    'stale': ['source_expired', 'progress_expired', 'arrival_display_elapsed'],
+    'expired': ['estimate_elapsed']} %}
+  {% set labels = {
+    'imminent': '即將抵達',
+    'arrived': '剛到站',
+    'passed': '已過站',
+    'target_unset': '未設定目標，請至整合選項選擇清運站',
+    'target_changed': '請至整合選項重新確認清運站',
+    'no_service': '不在表定收運時段',
+    'no_data': '暫無可用資料',
+    'stale': '資料過期',
+    'expired': '預估時間已過',
+  } %}
+  {% set t = as_timestamp(now()) %}
+  {% set cutoff = as_timestamp(state_attr(entity, 'valid_until'), none) %}
+  {% set end_state = state_attr(entity, 'validity_end_state') %}
+  {% set reason = state_attr(entity, 'validity_end_reason') %}
+  {% if state in valid %}
+    {% if cutoff is none or end_state not in ends or reason not in ends[end_state] %}
+      {% set state = 'no_data' %}
+    {% elif t >= cutoff %}
+      {% set state = end_state %}
+    {% elif state in ['approaching', 'imminent'] %}
+      {% set eta = as_timestamp(state_attr(entity, 'estimated_arrival'), none) %}
+      {% if eta is none or eta < cutoff %}
+        {% set state = 'no_data' %}
+      {% else %}
+        {% set minutes = ((eta - t) / 60) | round(0, 'ceil') | int %}
+        {% set state = 'imminent' if minutes == 1 else 'approaching' %}
+      {% endif %}
+    {% endif %}
+  {% endif %}
+  {% if state == 'approaching' %}
+    **預估約 {{ minutes }} 分鐘**
+  {% else %}
+    **{{ labels.get(state, labels.no_data) }}**
+  {% endif %}
+  {% if state in valid %}
+
+
+    新北市官方算法估算 · 有效至 {{ cutoff | timestamp_custom('%H:%M:%S', true) }}
+  {% endif %}

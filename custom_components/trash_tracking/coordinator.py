@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .arrival import ArrivalRuntime
 from .const import (
     CONF_ENTER_POINT,
     CONF_ENTER_POINT_RANK,
@@ -29,6 +30,7 @@ from .const import (
 from .trash_tracking_core.clients.ntpc_api import NTPCApiClient, NTPCApiError
 from .trash_tracking_core.core.point_matcher import PointMatcher
 from .trash_tracking_core.core.state_manager import StateManager
+from .trash_tracking_core.models.eta_feed import Schedule
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,6 +66,17 @@ class TrashTrackingCoordinator(DataUpdateCoordinator):
         self._schedule_weekdays = entry.data.get(CONF_SCHEDULE_WEEKDAYS, [])
         self._schedule_time_start = entry.data.get(CONF_SCHEDULE_TIME_START)
         self._schedule_time_end = entry.data.get(CONF_SCHEDULE_TIME_END)
+
+        self.arrival = ArrivalRuntime(
+            hass,
+            entry,
+            Schedule(
+                self._schedule_weekdays,
+                self._schedule_time_start,
+                self._schedule_time_end,
+                SCHEDULE_BUFFER_MINUTES,
+            ),
+        )
 
         # Create point matcher
         self._point_matcher = PointMatcher(
@@ -148,6 +161,7 @@ class TrashTrackingCoordinator(DataUpdateCoordinator):
         """Fetch data from API."""
         # Check if we should update based on schedule
         if not self._should_update_now():
+            self.arrival.reduce(self.arrival.estimator.skip)
             # Outside scheduled time, return idle state without API call
             if not self._state_manager.is_idle():
                 self._state_manager.update_state(new_state="idle", reason="Outside scheduled operating hours")
@@ -155,13 +169,17 @@ class TrashTrackingCoordinator(DataUpdateCoordinator):
 
         try:
             # Fetch truck data from API (blocking I/O, run in executor)
-            truck_lines = await self.hass.async_add_executor_job(
-                self._api_client.get_around_points,
+            truck_lines, snapshot = await self.hass.async_add_executor_job(
+                self._api_client.get_around_points_with_snapshot,
                 self._latitude,
                 self._longitude,
                 0,  # time_filter: 0 = no filter
             )
 
+            if not self.arrival.active:
+                return self._state_manager.get_status_response()
+
+            self.arrival.reduce(self.arrival.estimator.update, snapshot)
             if not truck_lines:
                 _LOGGER.debug("No truck data returned from API")
                 if not self._state_manager.is_idle():
@@ -209,6 +227,7 @@ class TrashTrackingCoordinator(DataUpdateCoordinator):
             return self._state_manager.get_status_response()
 
         except NTPCApiError as err:
+            self.arrival.reduce(self.arrival.estimator.failure)
             _LOGGER.error("Error communicating with API: %s", err)
             raise UpdateFailed(f"Error communicating with API: {err}") from err
 

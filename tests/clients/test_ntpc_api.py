@@ -387,3 +387,24 @@ class TestCacheSharing:
         result2 = client2.get_around_points(25.018, 121.471, 0, None)
         assert len(result2) == 1
         assert mock_session.return_value.post.call_count == 1  # Still 1!
+
+
+@patch("trash_tracking_core.clients.ntpc_api.requests.Session")
+def test_raw_snapshot_retains_first_receipt_across_public_calls_and_cache(mock_session, sample_api_response):
+    NTPCApiClient.clear_cache()
+    row = sample_api_response["Line"][0]
+    row["Diff"] = None
+    row.pop("ArrivalRank", None)
+    mock_session.return_value.post.return_value.json.return_value = sample_api_response
+
+    first = NTPCApiClient()
+    second = NTPCApiClient()
+    legacy = first.get_around_points(25.0, 121.0)
+    lines, snapshot = second.get_around_points_with_snapshot(25.0, 121.0)
+    assert type(legacy) is list and lines is legacy
+    assert snapshot.received.utcoffset().total_seconds() == 0
+    assert snapshot.body["Line"][0]["Diff"] is None
+    assert "ArrivalRank" not in snapshot.body["Line"][0]
+    assert first.get_around_points_with_snapshot(25.0, 121.0)[1] is snapshot
+    assert mock_session.return_value.post.call_count == 1
+    NTPCApiClient.clear_cache()

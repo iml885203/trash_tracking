@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import asdict
 from typing import Any
 
 import voluptuous as vol
 from homeassistant import config_entries
+from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
 
@@ -24,6 +26,7 @@ from .const import (
     CONF_SCHEDULE_TIME_START,
     CONF_SCHEDULE_WEEKDAYS,
     DOMAIN,
+    ETA_TARGET,
     STEP_POINTS,
     STEP_ROUTE,
     STEP_USER,
@@ -103,6 +106,12 @@ class TrashTrackingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Trash Tracking."""
 
     VERSION = 2
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        """Open the optional arrival target settings."""
+        return ArrivalTargetOptions()
 
     def __init__(self) -> None:
         """Initialize the config flow."""
@@ -296,4 +305,72 @@ class TrashTrackingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 "nearest_rank": str(self._selected_route.nearest_point.rank),
                 "nearest_name": self._selected_route.nearest_point.point_name,
             },
+        )
+
+
+class ArrivalTargetOptions(config_entries.OptionsFlow):
+    """Select a stop against the entry's most recent trusted observation."""
+
+    def _coordinator(self):
+        return self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+
+    def _route(self):
+        coordinator = self._coordinator()
+        if coordinator is not None:
+            return coordinator.arrival.selection(coordinator.route_name)
+        return None
+
+    async def async_step_init(self, user_input=None):
+        """Offer validated stops, clear and cancel."""
+        if user_input is not None:
+            choice = user_input["stop"]
+            if choice == "cancel":
+                return self.async_abort(reason="cancelled")
+            options = dict(self.config_entry.options)
+            if choice == "clear":
+                options.pop(ETA_TARGET, None)
+            else:
+                route = self._route()
+                target = self._targets.get(choice)
+                if (
+                    route is None
+                    or target is None
+                    or not any(route.target(stop) == target and stop.fixed == 0 for stop in route.stops)
+                ):
+                    return self.async_abort(reason="snapshot_changed")
+                options[ETA_TARGET] = asdict(target)
+            return self.async_create_entry(title="", data=options)
+
+        route = self._route()
+        self._targets = {}
+        self._choices = {
+            "cancel": selector.SelectOptionDict(value="cancel", label="cancel"),
+            "clear": selector.SelectOptionDict(value="clear", label="clear"),
+        }
+        if route is not None:
+            for stop in route.stops:
+                if stop.fixed != 0:
+                    continue
+                target = route.target(stop)
+                key = f"{target.line_id}/{target.source_point_id}/{target.point_id}"
+                self._targets[key] = target
+                self._choices[key] = selector.SelectOptionDict(
+                    value=key, label=f"#{stop.rank} {stop.name} · {stop.scheduled} · {key}"
+                )
+        coordinator = self._coordinator()
+        reason = coordinator.arrival.estimator.result.reason if coordinator else "invalid_snapshot"
+        return self.async_show_form(
+            step_id="init",
+            description_placeholders={"reason": reason},
+            data_schema=vol.Schema(
+                {
+                    vol.Required("stop", default="cancel"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=list(self._choices.values()),
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                            translation_key="arrival_target",
+                        )
+                    )
+                }
+            ),
         )

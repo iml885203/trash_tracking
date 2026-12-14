@@ -1,0 +1,49 @@
+type: markdown
+title: Garbage truck arrival
+content: >-
+  {% set entity = 'sensor.trash_tracking_arrival_estimate' %}
+  {% set state = states(entity) %}
+  {% set valid = ['approaching', 'imminent', 'arrived', 'passed'] %}
+  {% set ends = {'no_service': ['outside_schedule'],
+    'stale': ['source_expired', 'progress_expired', 'arrival_display_elapsed'],
+    'expired': ['estimate_elapsed']} %}
+  {% set labels = {
+    'imminent': 'Arriving soon',
+    'arrived': 'Just arrived',
+    'passed': 'Stop passed',
+    'target_unset': 'Select a collection stop in the integration options',
+    'target_changed': 'Confirm the collection stop again in the integration options',
+    'no_service': 'Outside scheduled collection hours',
+    'no_data': 'No data available',
+    'stale': 'Data expired',
+    'expired': 'Estimated time elapsed',
+  } %}
+  {% set t = as_timestamp(now()) %}
+  {% set cutoff = as_timestamp(state_attr(entity, 'valid_until'), none) %}
+  {% set end_state = state_attr(entity, 'validity_end_state') %}
+  {% set reason = state_attr(entity, 'validity_end_reason') %}
+  {% if state in valid %}
+    {% if cutoff is none or end_state not in ends or reason not in ends[end_state] %}
+      {% set state = 'no_data' %}
+    {% elif t >= cutoff %}
+      {% set state = end_state %}
+    {% elif state in ['approaching', 'imminent'] %}
+      {% set eta = as_timestamp(state_attr(entity, 'estimated_arrival'), none) %}
+      {% if eta is none or eta < cutoff %}
+        {% set state = 'no_data' %}
+      {% else %}
+        {% set minutes = ((eta - t) / 60) | round(0, 'ceil') | int %}
+        {% set state = 'imminent' if minutes == 1 else 'approaching' %}
+      {% endif %}
+    {% endif %}
+  {% endif %}
+  {% if state == 'approaching' %}
+    **About {{ minutes }} min**
+  {% else %}
+    **{{ labels.get(state, labels.no_data) }}**
+  {% endif %}
+  {% if state in valid %}
+
+
+    New Taipei City schedule and live delay · Valid until {{ cutoff | timestamp_custom('%H:%M:%S', true) }}
+  {% endif %}

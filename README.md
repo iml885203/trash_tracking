@@ -344,3 +344,16 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ---
 
 **Made with ❤️ for the Home Assistant community**
+
+### 到站預估卡片 / Arrival estimate card
+
+在整合的「設定」選擇到站預估目標，核對站名、站序及站點識別碼。站點清單使用最近的正常刷新結果。複製下方任一卡片 YAML 到儀表板的手動卡片編輯器，把 `entity` 換成這個路線的到站預估感測器 ID。
+
+Open the integration options and confirm the collection stop by name, rank and IDs. The list uses the latest regular refresh. Paste either YAML into a manual dashboard card and replace `entity` with the arrival estimate sensor ID for that route.
+
+- [繁體中文 Markdown 卡片](docs/arrival-card-zh-Hant.yaml)
+- [English Markdown card](docs/arrival-card-en.yaml)
+
+資料有效且確認同一車班後，前方 15 站內使用新北市表定時間加即時偏差估算。卡片會顯示資料的有效期限。
+
+The estimate uses the New Taipei City schedule plus live delay for up to 15 upcoming stops once the current run is confirmed. The card shows when its data expires.

@@ -25,3 +25,5 @@ CONF_SCHEDULE_TIME_END = "schedule_time_end"
 # Default values
 DEFAULT_SCAN_INTERVAL = 30  # seconds
 SCHEDULE_BUFFER_MINUTES = 10  # Buffer time before/after scheduled time
+
+ETA_TARGET = "eta_target"

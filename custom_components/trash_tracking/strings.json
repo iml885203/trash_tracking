@@ -37,9 +37,16 @@
   "options": {
     "step": {
       "init": {
-        "title": "Configure Trash Tracking",
-        "data": {}
+        "title": "Arrival estimate target",
+        "description": "Confirm the stop name, rank and IDs. Current status code is `{reason}`. Available stops appear after a normal refresh.",
+        "data": {
+          "stop": "Collection stop"
+        }
       }
+    },
+    "abort": {
+      "cancelled": "Selection cancelled.",
+      "snapshot_changed": "The stop list has changed or expired. Reopen options to confirm a stop."
     }
   },
   "entity": {
@@ -53,6 +60,21 @@
       },
       "truck_info": {
         "name": "Truck Info"
+      },
+      "arrival_eta": {
+        "name": "Arrival estimate",
+        "state": {
+          "approaching": "Approaching",
+          "imminent": "Arriving soon",
+          "arrived": "Just arrived",
+          "passed": "Stop passed",
+          "target_unset": "Target not set",
+          "target_changed": "Select a stop again",
+          "no_service": "Outside scheduled collection hours",
+          "no_data": "No data available",
+          "stale": "Data expired",
+          "expired": "Estimated time elapsed"
+        }
       }
     },
     "binary_sensor": {
@@ -63,6 +85,14 @@
     "device_tracker": {
       "location": {
         "name": "Location"
+      }
+    }
+  },
+  "selector": {
+    "arrival_target": {
+      "options": {
+        "cancel": "Cancel",
+        "clear": "Clear target"
       }
     }
   }
